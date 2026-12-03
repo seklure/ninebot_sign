@@ -1,11 +1,10 @@
+# 每天 08:30 北京时间（UTC+8）执行；GitHub cron 使用 UTC，故写作 30 0 * * *
+# on 加引号是为了兼容把 on 解析成布尔 true 的 YAML 1.1 工具，GitHub 同样支持这种写法
 name: Ninebot 自动签到
 
-# 每天 08:30（北京时间 UTC+8）执行
-# 注意：GitHub Actions 的 cron 使用 UTC 时间，08:30 UTC+8 = 00:30 UTC
-on:
+"on":
   schedule:
-    - cron: '30 0 * * *'
-  # 支持在 Actions 页面手动触发，便于调试
+    - cron: "30 0 * * *"
   workflow_dispatch:
 
 # 只读权限即可，签到脚本不需要写仓库
@@ -26,17 +25,17 @@ jobs:
     env:
       # 让日志时间戳显示为北京时间
       TZ: Asia/Shanghai
-      # 账号信息（在 Settings -> Secrets and variables -> Actions 中添加）
-      NINEBOT_DEVICE_ID: ${{ secrets.NINEBOT_DEVICE_ID }}
-      NINEBOT_AUTHORIZATION: ${{ secrets.NINEBOT_AUTHORIZATION }}
-      NINEBOT_NAME: ${{ secrets.NINEBOT_NAME }}
-      NINEBOT_ACCOUNTS: ${{ secrets.NINEBOT_ACCOUNTS }}
+      # 账号信息：优先取 Secrets；若误加在 Variables 页签，用 vars 兜底（Variables 为明文，不建议存令牌）
+      NINEBOT_DEVICE_ID: ${{ secrets.NINEBOT_DEVICE_ID || vars.NINEBOT_DEVICE_ID }}
+      NINEBOT_AUTHORIZATION: ${{ secrets.NINEBOT_AUTHORIZATION || vars.NINEBOT_AUTHORIZATION }}
+      NINEBOT_NAME: ${{ secrets.NINEBOT_NAME || vars.NINEBOT_NAME }}
+      NINEBOT_ACCOUNTS: ${{ secrets.NINEBOT_ACCOUNTS || vars.NINEBOT_ACCOUNTS }}
       # Bark 推送（可选）
-      BARK_KEY: ${{ secrets.BARK_KEY }}
-      BARK_URL: ${{ secrets.BARK_URL }}
-      BARK_GROUP: ${{ secrets.BARK_GROUP }}
-      BARK_ICON: ${{ secrets.BARK_ICON }}
-      BARK_SOUND: ${{ secrets.BARK_SOUND }}
+      BARK_KEY: ${{ secrets.BARK_KEY || vars.BARK_KEY }}
+      BARK_URL: ${{ secrets.BARK_URL || vars.BARK_URL }}
+      BARK_GROUP: ${{ secrets.BARK_GROUP || vars.BARK_GROUP }}
+      BARK_ICON: ${{ secrets.BARK_ICON || vars.BARK_ICON }}
+      BARK_SOUND: ${{ secrets.BARK_SOUND || vars.BARK_SOUND }}
 
     steps:
       - name: 拉取仓库代码
@@ -45,15 +44,59 @@ jobs:
       - name: 配置 Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
-          cache: 'npm'
+          node-version: "20"
+          cache: "npm"
 
       - name: 检查账号配置
         run: |
-          if [ -z "$NINEBOT_ACCOUNTS" ] && { [ -z "$NINEBOT_DEVICE_ID" ] || [ -z "$NINEBOT_AUTHORIZATION" ]; }; then
-            echo "::error::未检测到账号配置，请在仓库 Settings -> Secrets and variables -> Actions 中添加 NINEBOT_DEVICE_ID 与 NINEBOT_AUTHORIZATION（或多账号的 NINEBOT_ACCOUNTS）"
+          set -u
+          status() {
+            name="$1"
+            eval "val=\${$name:-}"
+            if [ -z "$val" ]; then
+              echo "  [缺失] ${name}"
+            else
+              echo "  [已配置] ${name}（长度 ${#val}）"
+              trimmed="$(printf '%s' "$val" | tr -d '\r\n')"
+              if [ "$trimmed" != "$val" ]; then
+                echo "  ::warning::${name} 含多余换行符，可能影响请求头，建议在 Secrets 里删掉尾部空行"
+              fi
+            fi
+          }
+
+          echo "账号相关变量状态："
+          status NINEBOT_ACCOUNTS
+          status NINEBOT_DEVICE_ID
+          status NINEBOT_AUTHORIZATION
+          status NINEBOT_NAME
+          echo ""
+
+          if [ -z "${NINEBOT_ACCOUNTS:-}" ] && { [ -z "${NINEBOT_DEVICE_ID:-}" ] || [ -z "${NINEBOT_AUTHORIZATION:-}" ]; }; then
+            echo "::error::未检测到账号配置，请按顺序排查："
+            echo "  1. 路径是 Settings -> Secrets and variables -> Actions -> Repository secrets（不是 Variables 页签）"
+            echo "  2. 变量名必须完全一致：NINEBOT_DEVICE_ID、NINEBOT_AUTHORIZATION（或改用多账号的 NINEBOT_ACCOUNTS）"
+            echo "  3. 名字不要带空格或引号；值也不要带首尾引号（九号的 Authorization 需要带 Bearer 前缀）"
+            echo "  4. 若加在 Environment secrets，需要在 job 里声明 environment: 名称，否则取不到"
             exit 1
           fi
+
+          if [ -n "${NINEBOT_ACCOUNTS:-}" ]; then
+            node -e '
+              const raw = process.env.NINEBOT_ACCOUNTS;
+              let list;
+              try { list = JSON.parse(raw); } catch (e) { console.error("JSON 解析失败: " + e.message); process.exit(1); }
+              if (!Array.isArray(list) || list.length === 0) { console.error("必须是至少含一个账号的 JSON 数组"); process.exit(1); }
+              list.forEach((a, i) => {
+                if (!a.deviceId || !a.authorization) { console.error(`第 ${i + 1} 个账号缺少 deviceId 或 authorization`); process.exit(1); }
+              });
+              console.log(`NINEBOT_ACCOUNTS 解析成功，账号数：${list.length}`);
+            ' || { echo "::error::NINEBOT_ACCOUNTS 格式错误，应为压缩成单行的 JSON 数组"; exit 1; }
+          fi
+
+          if [ -n "${NINEBOT_AUTHORIZATION:-}" ] && [ "${NINEBOT_AUTHORIZATION#Bearer}" = "${NINEBOT_AUTHORIZATION}" ]; then
+            echo "::warning::NINEBOT_AUTHORIZATION 未以 Bearer 开头，接口可能返回 401，请填抓包拿到的完整值"
+          fi
+
           echo "账号配置检查通过"
 
       - name: 安装依赖
@@ -75,4 +118,3 @@ jobs:
             if [ -f sign.log ]; then tail -n 40 sign.log; else echo "未生成运行日志"; fi
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-
