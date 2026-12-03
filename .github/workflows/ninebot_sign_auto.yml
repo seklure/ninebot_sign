@@ -1,1 +1,78 @@
+name: Ninebot 自动签到
+
+# 每天 08:30（北京时间 UTC+8）执行
+# 注意：GitHub Actions 的 cron 使用 UTC 时间，08:30 UTC+8 = 00:30 UTC
+on:
+  schedule:
+    - cron: '30 0 * * *'
+  # 支持在 Actions 页面手动触发，便于调试
+  workflow_dispatch:
+
+# 只读权限即可，签到脚本不需要写仓库
+permissions:
+  contents: read
+
+# 防止上一次任务未结束时重复触发
+concurrency:
+  group: ninebot-sign
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    name: 九号出行签到
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    env:
+      # 让日志时间戳显示为北京时间
+      TZ: Asia/Shanghai
+      # 账号信息（在 Settings -> Secrets and variables -> Actions 中添加）
+      NINEBOT_DEVICE_ID: ${{ secrets.NINEBOT_DEVICE_ID }}
+      NINEBOT_AUTHORIZATION: ${{ secrets.NINEBOT_AUTHORIZATION }}
+      NINEBOT_NAME: ${{ secrets.NINEBOT_NAME }}
+      NINEBOT_ACCOUNTS: ${{ secrets.NINEBOT_ACCOUNTS }}
+      # Bark 推送（可选）
+      BARK_KEY: ${{ secrets.BARK_KEY }}
+      BARK_URL: ${{ secrets.BARK_URL }}
+      BARK_GROUP: ${{ secrets.BARK_GROUP }}
+      BARK_ICON: ${{ secrets.BARK_ICON }}
+      BARK_SOUND: ${{ secrets.BARK_SOUND }}
+
+    steps:
+      - name: 拉取仓库代码
+        uses: actions/checkout@v4
+
+      - name: 配置 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: 检查账号配置
+        run: |
+          if [ -z "$NINEBOT_ACCOUNTS" ] && { [ -z "$NINEBOT_DEVICE_ID" ] || [ -z "$NINEBOT_AUTHORIZATION" ]; }; then
+            echo "::error::未检测到账号配置，请在仓库 Settings -> Secrets and variables -> Actions 中添加 NINEBOT_DEVICE_ID 与 NINEBOT_AUTHORIZATION（或多账号的 NINEBOT_ACCOUNTS）"
+            exit 1
+          fi
+          echo "账号配置检查通过"
+
+      - name: 安装依赖
+        run: npm install --no-audit --no-fund
+
+      - name: 执行签到
+        run: node sign_ninebot.js 2>&1 | tee sign.log
+
+      - name: 写入运行摘要
+        if: always()
+        run: |
+          {
+            echo "### 九号出行签到结果"
+            echo ""
+            echo "- 触发方式：${{ github.event_name }}"
+            echo "- 执行时间：$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S %Z')"
+            echo ""
+            echo '```'
+            if [ -f sign.log ]; then tail -n 40 sign.log; else echo "未生成运行日志"; fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
