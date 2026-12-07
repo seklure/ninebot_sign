@@ -4,7 +4,7 @@ name: Ninebot 自动签到
 
 "on":
   schedule:
-    - cron: "30 0 * * *"
+    - cron: "35 0 * * *"
   workflow_dispatch:
 
 # 只读权限即可，签到脚本不需要写仓库
