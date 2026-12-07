@@ -2,3 +2,7 @@ node_modules/
 .env
 .DS_Store
 *.log
+
+# 抓包文件含真实凭据，禁止入库
+Stream抓包*.txt
+*抓包*.txt

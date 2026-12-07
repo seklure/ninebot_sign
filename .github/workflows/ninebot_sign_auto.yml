@@ -1,10 +1,11 @@
-# 每天 08:30 北京时间（UTC+8）执行；GitHub cron 使用 UTC，故写作 30 0 * * *
+# 每天 08:35 北京时间（UTC+8）执行；GitHub cron 使用 UTC，故写作 35 0 * * *
+# 注意：GitHub 不保证准点，高负载时可能延迟数小时甚至丢弃，重要任务请配合外部兜底
 # on 加引号是为了兼容把 on 解析成布尔 true 的 YAML 1.1 工具，GitHub 同样支持这种写法
 name: Ninebot 自动签到
 
 "on":
   schedule:
-    - cron: "30 0 * * *"
+    - cron: "35 0 * * *"
   workflow_dispatch:
 
 # 只读权限即可，签到脚本不需要写仓库
@@ -75,7 +76,7 @@ jobs:
             echo "::error::未检测到账号配置，请按顺序排查："
             echo "  1. 路径是 Settings -> Secrets and variables -> Actions -> Repository secrets（不是 Variables 页签）"
             echo "  2. 变量名必须完全一致：NINEBOT_DEVICE_ID、NINEBOT_AUTHORIZATION（或改用多账号的 NINEBOT_ACCOUNTS）"
-            echo "  3. 名字不要带空格或引号；值也不要带首尾引号（九号的 Authorization 需要带 Bearer 前缀）"
+            echo "  3. 名字不要带空格或引号；值也不要带首尾引号（脚本会把该值原样放进 Authorization 请求头）"
             echo "  4. 若加在 Environment secrets，需要在 job 里声明 environment: 名称，否则取不到"
             exit 1
           fi
@@ -93,17 +94,16 @@ jobs:
             ' || { echo "::error::NINEBOT_ACCOUNTS 格式错误，应为压缩成单行的 JSON 数组"; exit 1; }
           fi
 
-          if [ -n "${NINEBOT_AUTHORIZATION:-}" ] && [ "${NINEBOT_AUTHORIZATION#Bearer}" = "${NINEBOT_AUTHORIZATION}" ]; then
-            echo "::warning::NINEBOT_AUTHORIZATION 未以 Bearer 开头，接口可能返回 401，请填抓包拿到的完整值"
-          fi
-
           echo "账号配置检查通过"
 
       - name: 安装依赖
         run: npm install --no-audit --no-fund
 
       - name: 执行签到
-        run: node sign_ninebot.js 2>&1 | tee sign.log
+        # 关键：必须开 pipefail，否则 tee 会吞掉 node 的失败退出码，签到失败也显示绿色成功
+        run: |
+          set -o pipefail
+          node sign_ninebot.js 2>&1 | tee sign.log
 
       - name: 写入运行摘要
         if: always()
